@@ -187,6 +187,42 @@
   .modal .actions button{ flex:1; }
   .modal p.hint{ color:var(--muted); font-size:12.5px; margin-top:12px; font-weight:300; }
   .loading{ text-align:center; padding:50px 0; color:var(--muted); font-weight:300; font-size:15px; }
+
+  /* ===== خدمة الاطلاع على موقع الحاوية (إضافة) ===== */
+  .nearby-bar{ background:rgba(255,255,255,.03); border:1px solid var(--card-line); border-radius:14px; padding:14px 16px; margin-bottom:16px;
+    display:flex; flex-direction:column; gap:10px; }
+  .nearby-row{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .nearby-row .hint{ color:var(--muted); font-size:13.5px; font-weight:300; }
+  .nearby-row input{ flex:1; min-width:170px; margin-top:0; }
+  .nearest-box{ display:none; background:rgba(79,211,112,.12); border:1px solid rgba(79,211,112,.45); border-radius:12px; padding:11px 14px;
+    font-size:14.5px; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+  .nearest-box.show{ display:flex; }
+  .nearest-box b{ color:var(--leaf-3); font-weight:700; }
+  .loc-chip.clickable{ cursor:pointer; transition:all .2s ease; }
+  .loc-chip.clickable:hover{ border-color:var(--leaf-3); background:rgba(79,211,112,.08); }
+  .loc-chip .chip-main{ display:flex; flex-direction:column; gap:3px; min-width:0; }
+  .loc-chip .chip-note{ color:var(--muted); font-size:12.5px; font-weight:300; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .loc-chip .chip-side{ display:flex; align-items:center; gap:8px; flex-shrink:0; }
+  .loc-chip .dist{ font-size:12.5px; color:var(--gold); font-weight:600; white-space:nowrap; }
+  .loc-chip.nearest{ border-color:rgba(79,211,112,.7); box-shadow:0 0 0 1px rgba(79,211,112,.35) inset; }
+  .loc-chip .go{ font-size:12.5px; color:var(--leaf-3); white-space:nowrap; }
+  .popup-links{ display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .popup-links a, .popup-links button{ background:rgba(79,211,112,.16); border:1px solid rgba(79,211,112,.45); color:#e9ffe9 !important; text-decoration:none;
+    font-family:inherit; font-size:12.5px; padding:4px 10px; border-radius:999px; cursor:pointer; }
+  .modal.wide{ max-width:440px; text-align:right; }
+  .modal.wide h3{ text-align:center; }
+  .modal.wide .actions button{ justify-content:center; }
+  .map-links a{ text-align:center; }
+  .cinfo-note{ color:var(--muted); font-size:14px; text-align:center; margin:-6px 0 14px; }
+  .cinfo-row{ background:rgba(0,0,0,.25); border:1px solid var(--card-line); border-radius:11px; padding:10px 12px; margin-bottom:9px;
+    display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:14px; }
+  .cinfo-row .k{ color:var(--muted); font-size:12.5px; }
+  .cinfo-row .v{ direction:ltr; font-weight:500; font-variant-numeric:tabular-nums; }
+  .cinfo-row .mini{ padding:5px 11px; font-size:12.5px; }
+  .map-links{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+  .map-links a{ text-decoration:none; justify-content:center; font-size:13.5px; padding:10px 12px; }
+  .map-links a.full{ grid-column:1 / -1; }
+  .user-dot{ width:16px; height:16px; border-radius:50%; background:#3b8cff; border:3px solid #fff; box-shadow:0 0 0 6px rgba(59,140,255,.3); }
 </style>
 </head>
 <body>
@@ -259,6 +295,18 @@
   </div>
 </div>
 
+<!-- نافذة تفاصيل موقع الحاوية (إضافة) -->
+<div class="modal-bg" id="cinfo-modal">
+  <div class="modal wide">
+    <h3 id="cinfo-title">موقع الحاوية</h3>
+    <div class="cinfo-note" id="cinfo-note"></div>
+    <div id="cinfo-body"></div>
+    <div class="actions">
+      <button class="btn btn-ghost" id="cinfo-close">إغلاق</button>
+    </div>
+  </div>
+</div>
+
 <script>
 const ADMIN_PIN = "Aa99433419";
 const STORAGE_PREFIX = "takaful-plastic-recycling";
@@ -318,6 +366,8 @@ let mapMarkers = [];
 let addLocationMode = false;
 let pendingLatLng = null;
 let statsAnimated = false;
+let userLatLng = null;      /* موقع المستخدم/منزله — يُحفظ على جهازه فقط */
+const USER_LOC_KEY = STORAGE_PREFIX + ":my-home";
 
 function uid(){ return 'x' + Math.random().toString(36).slice(2,9); }
 function escapeHtml(str){ return String(str).replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
@@ -428,6 +478,7 @@ function render(){
 
   attachGlobalHandlers();
   initMap();
+  attachNearbyHandlers();
   if(isAdmin){
     const hdi = document.getElementById('hero-desc-input');
     if(hdi) hdi.addEventListener('input', e=>{ state.heroDesc = e.target.value; });
@@ -467,6 +518,18 @@ function renderMapSection(){
         <div class="add-mode-badge ${addLocationMode ? 'show' : ''}" id="add-mode-badge">وضع الإضافة مفعّل — اضغط في أي مكان على الخريطة لتسجيل نقطة هناك</div>
       </div>
     ` : ''}
+    <div class="nearby-bar">
+      <div class="nearby-row">
+        <button class="btn btn-primary" id="locate-me-btn" type="button">📍 حدّد موقعي وأظهر أقرب حاوية</button>
+        <span class="hint">اضغط على أي حاوية لعرض إحداثياتها وفتحها في خرائط Google أو أي تطبيق خرائط</span>
+      </div>
+      <div class="nearby-row">
+        <input class="field" id="home-coord-input" type="text" placeholder="أو الصق إحداثيات منزلك، مثال: 24.3437, 56.7472">
+        <button class="btn btn-ghost" id="home-coord-btn" type="button">اعتماد كموقع منزلي</button>
+        ${userLatLng ? '<button class="btn btn-ghost" id="home-clear-btn" type="button">✕ مسح موقعي</button>' : ''}
+      </div>
+      <div class="nearest-box" id="nearest-box"></div>
+    </div>
     <div class="map-wrap"><div id="map"></div></div>
     <div class="loc-list" id="loc-list"></div>
   `;
@@ -576,9 +639,11 @@ function initMap(){
   mapMarkers = [];
   (state.locations||[]).forEach(loc=>{
     const marker = L.marker([loc.lat, loc.lng]).addTo(mapObj);
-    marker.bindPopup(`<b>${escapeHtml(loc.name)}</b>${loc.note ? '<br>'+escapeHtml(loc.note) : ''}`);
+    marker.bindPopup(`<b>${escapeHtml(loc.name)}</b>${loc.note ? '<br>'+escapeHtml(loc.note) : ''}` + containerPopupExtra(loc));
     mapMarkers.push(marker);
   });
+
+  drawUserMarker();
 
   if(isAdmin){
     mapObj.on('click', e=>{
@@ -601,12 +666,28 @@ function openLocModal(latlng){
 function renderLocList(){
   const list = document.getElementById('loc-list');
   if(!list) return;
-  list.innerHTML = (state.locations||[]).map(loc=>`
-    <div class="loc-chip">
-      <b>📍 ${escapeHtml(loc.name)}</b>
-      ${isAdmin ? `<span class="rm" data-id="${loc.id}">✕</span>` : ''}
+  const nearest = nearestContainer();
+  let locsView = (state.locations||[]).slice();
+  if(userLatLng) locsView.sort((a,b)=> distKm(userLatLng,a) - distKm(userLatLng,b));
+  list.innerHTML = locsView.map(loc=>`
+    <div class="loc-chip clickable ${nearest && nearest.id===loc.id ? 'nearest' : ''}" data-cid="${loc.id}" title="اضغط لعرض الموقع والإحداثيات">
+      <div class="chip-main">
+        <b>📍 ${escapeHtml(loc.name)}</b>
+        ${loc.note ? `<span class="chip-note">${escapeHtml(loc.note)}</span>` : ''}
+      </div>
+      <div class="chip-side">
+        ${userLatLng ? `<span class="dist">${fmtDist(distKm(userLatLng,loc))}</span>` : '<span class="go">🗺️ فتح</span>'}
+        ${isAdmin ? `<span class="rm" data-id="${loc.id}">✕</span>` : ''}
+      </div>
     </div>
   `).join('');
+  list.querySelectorAll('.loc-chip.clickable').forEach(el=>{
+    el.addEventListener('click', e=>{
+      if(e.target.closest('.rm')) return;
+      openContainerInfo(el.dataset.cid);
+    });
+  });
+  updateNearestBox();
   if(isAdmin){
     list.querySelectorAll('.rm').forEach(el=>{
       el.addEventListener('click', e=>{
@@ -617,6 +698,149 @@ function renderLocList(){
     });
   }
 }
+
+/* ------------- خدمة موقع الحاوية (إضافة) ------------- */
+function distKm(a, b){
+  const R = 6371, toR = d => d*Math.PI/180;
+  const dLat = toR(b.lat-a.lat), dLng = toR(b.lng-a.lng);
+  const h = Math.sin(dLat/2)**2 + Math.cos(toR(a.lat))*Math.cos(toR(b.lat))*Math.sin(dLng/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+function fmtDist(km){
+  if(km < 1) return Math.round(km*1000) + ' م';
+  return km.toFixed(km < 10 ? 1 : 0) + ' كم';
+}
+function nearestContainer(){
+  if(!userLatLng || !(state.locations||[]).length) return null;
+  return state.locations.reduce((best,l)=> !best || distKm(userLatLng,l) < distKm(userLatLng,best) ? l : best, null);
+}
+function fmtCoord(n){ return Number(n).toFixed(6); }
+function containerLinks(loc){
+  const ll = fmtCoord(loc.lat) + ',' + fmtCoord(loc.lng);
+  const label = encodeURIComponent((loc.name||'') + (loc.note ? ' - ' + loc.note : ''));
+  const origin = userLatLng ? '&origin=' + fmtCoord(userLatLng.lat) + ',' + fmtCoord(userLatLng.lng) : '';
+  return {
+    gView: 'https://www.google.com/maps/search/?api=1&query=' + ll,
+    gDir:  'https://www.google.com/maps/dir/?api=1&destination=' + ll + origin + '&travelmode=driving',
+    apple: 'https://maps.apple.com/?ll=' + ll + '&q=' + label + '&daddr=' + ll,
+    waze:  'https://waze.com/ul?ll=' + ll + '&navigate=yes',
+    osm:   'https://www.openstreetmap.org/?mlat=' + fmtCoord(loc.lat) + '&mlon=' + fmtCoord(loc.lng) + '#map=18/' + fmtCoord(loc.lat) + '/' + fmtCoord(loc.lng),
+    geo:   'geo:' + ll + '?q=' + ll + '(' + label + ')'
+  };
+}
+function containerPopupExtra(loc){
+  const L2 = containerLinks(loc);
+  const d = userLatLng ? `<br><span style="color:#e3c886">يبعد عنك ${fmtDist(distKm(userLatLng,loc))}</span>` : '';
+  return `${d}<br><span style="direction:ltr;display:inline-block;font-size:12.5px;opacity:.85">${fmtCoord(loc.lat)}, ${fmtCoord(loc.lng)}</span>
+    <div class="popup-links">
+      <a href="${L2.gView}" target="_blank" rel="noopener">خرائط Google</a>
+      <a href="${L2.gDir}" target="_blank" rel="noopener">الاتجاهات</a>
+      <button type="button" onclick="openContainerInfo('${loc.id}')">تفاصيل</button>
+    </div>`;
+}
+function openContainerInfo(id){
+  const loc = (state.locations||[]).find(l=>l.id===id);
+  if(!loc) return;
+  const L2 = containerLinks(loc);
+  const coordTxt = fmtCoord(loc.lat) + ', ' + fmtCoord(loc.lng);
+  document.getElementById('cinfo-title').textContent = '📍 ' + (loc.name || 'موقع الحاوية');
+  document.getElementById('cinfo-note').textContent = loc.note || '';
+  document.getElementById('cinfo-body').innerHTML = `
+    <div class="cinfo-row"><span class="k">خط العرض</span><span class="v">${fmtCoord(loc.lat)}</span></div>
+    <div class="cinfo-row"><span class="k">خط الطول</span><span class="v">${fmtCoord(loc.lng)}</span></div>
+    <div class="cinfo-row"><span class="k">الإحداثيات</span><span class="v" id="cinfo-coords">${coordTxt}</span>
+      <button class="btn btn-ghost mini" id="cinfo-copy" type="button">نسخ</button></div>
+    ${userLatLng ? `<div class="cinfo-row"><span class="k">المسافة من موقعك (خط مستقيم)</span><span class="v" style="direction:rtl">${fmtDist(distKm(userLatLng,loc))}</span></div>` : ''}
+    <div class="map-links">
+      <a class="btn btn-primary full" href="${L2.gDir}" target="_blank" rel="noopener">🧭 الاتجاهات من ${userLatLng ? 'موقعك' : 'مكانك'} في خرائط Google</a>
+      <a class="btn btn-ghost" href="${L2.gView}" target="_blank" rel="noopener">🗺️ عرض في Google</a>
+      <a class="btn btn-ghost" href="${L2.apple}" target="_blank" rel="noopener">🍎 خرائط Apple</a>
+      <a class="btn btn-ghost" href="${L2.waze}" target="_blank" rel="noopener">🚗 Waze</a>
+      <a class="btn btn-ghost" href="${L2.osm}" target="_blank" rel="noopener">🌍 OpenStreetMap</a>
+      <a class="btn btn-ghost full" href="${L2.geo}">📱 فتح في تطبيق الخرائط بجهازي</a>
+    </div>`;
+  document.getElementById('cinfo-copy').addEventListener('click', ()=> copyText(coordTxt));
+  if(mapObj){ mapObj.closePopup(); mapObj.setView([loc.lat, loc.lng], 16); }
+  document.getElementById('cinfo-modal').classList.add('show');
+}
+function copyText(txt){
+  const done = ()=> showToast('تم نسخ الإحداثيات ✓');
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(done).catch(()=> fallbackCopy(txt, done));
+  } else fallbackCopy(txt, done);
+}
+function fallbackCopy(txt, done){
+  const ta = document.createElement('textarea');
+  ta.value = txt; ta.style.position='fixed'; ta.style.opacity='0';
+  document.body.appendChild(ta); ta.select();
+  try{ document.execCommand('copy'); done(); }catch(e){ showToast('انسخ الإحداثيات يدويًا: ' + txt); }
+  ta.remove();
+}
+function drawUserMarker(){
+  if(!mapObj || !userLatLng || typeof L === 'undefined') return;
+  const icon = L.divIcon({ className:'', html:'<div class="user-dot"></div>', iconSize:[16,16], iconAnchor:[8,8] });
+  L.marker([userLatLng.lat, userLatLng.lng], { icon }).addTo(mapObj).bindPopup('<b>🏠 موقعك</b>');
+}
+function updateNearestBox(){
+  const box = document.getElementById('nearest-box');
+  if(!box) return;
+  const n = nearestContainer();
+  if(!n){ box.classList.remove('show'); box.innerHTML=''; return; }
+  box.innerHTML = `<span>أقرب حاوية إليك: <b>${escapeHtml(n.name)}</b>${n.note ? ' — ' + escapeHtml(n.note) : ''} (${fmtDist(distKm(userLatLng,n))})</span>
+    <button class="btn btn-primary mini" type="button" id="nearest-open">عرض وفتح الخريطة</button>`;
+  box.classList.add('show');
+  document.getElementById('nearest-open').addEventListener('click', ()=> openContainerInfo(n.id));
+}
+function setUserLocation(lat, lng, fit){
+  userLatLng = { lat, lng };
+  try{ localStorage.setItem(USER_LOC_KEY, JSON.stringify(userLatLng)); }catch(e){}
+  render();
+  const n = nearestContainer();
+  if(fit && mapObj && n && typeof L !== 'undefined'){
+    mapObj.fitBounds(L.latLngBounds([[lat,lng],[n.lat,n.lng]]).pad(0.35));
+  }
+  const sec = document.getElementById('sec-map');
+  if(sec) sec.classList.add('in');
+}
+function locateMe(){
+  if(!navigator.geolocation){ showToast('جهازك لا يدعم تحديد الموقع — الصق إحداثيات منزلك بدلًا من ذلك'); return; }
+  const btn = document.getElementById('locate-me-btn');
+  if(btn) btn.textContent = 'جارِ تحديد موقعك…';
+  navigator.geolocation.getCurrentPosition(
+    pos => { setUserLocation(pos.coords.latitude, pos.coords.longitude, true); showToast('تم تحديد موقعك ✓'); },
+    err => {
+      if(btn) btn.textContent = '📍 حدّد موقعي وأظهر أقرب حاوية';
+      showToast(err && err.code === 1 ? 'لم يُسمح بالوصول للموقع — فعّل الإذن أو الصق إحداثيات منزلك' : 'تعذّر تحديد موقعك — الصق إحداثيات منزلك بدلًا من ذلك');
+    },
+    { enableHighAccuracy:true, timeout:15000, maximumAge:60000 }
+  );
+}
+function attachNearbyHandlers(){
+  const b1 = document.getElementById('locate-me-btn');
+  if(b1) b1.addEventListener('click', locateMe);
+  const b2 = document.getElementById('home-coord-btn');
+  const inp = document.getElementById('home-coord-input');
+  const useHome = ()=>{
+    const m = (inp.value||'').trim().match(/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
+    if(!m){ showToast('الرجاء لصق إحداثيات بصيغة صحيحة: خط العرض, خط الطول'); return; }
+    setUserLocation(parseFloat(m[1]), parseFloat(m[2]), true);
+    showToast('تم اعتماد موقع منزلك ✓');
+  };
+  if(b2) b2.addEventListener('click', useHome);
+  if(inp) inp.addEventListener('keydown', e=>{ if(e.key==='Enter') useHome(); });
+  const b3 = document.getElementById('home-clear-btn');
+  if(b3) b3.addEventListener('click', ()=>{
+    userLatLng = null;
+    try{ localStorage.removeItem(USER_LOC_KEY); }catch(e){}
+    render();
+  });
+}
+(function restoreUserLoc(){
+  try{
+    const v = JSON.parse(localStorage.getItem(USER_LOC_KEY) || 'null');
+    if(v && isFinite(v.lat) && isFinite(v.lng)) userLatLng = { lat:+v.lat, lng:+v.lng };
+  }catch(e){}
+})();
 
 /* ------------- live counters ------------- */
 function setupStatsObserver(){
@@ -816,6 +1040,9 @@ document.getElementById('loc-save').addEventListener('click', ()=>{
   addLocationMode = false;
   render();
 });
+
+document.getElementById('cinfo-close').addEventListener('click', ()=> document.getElementById('cinfo-modal').classList.remove('show'));
+document.getElementById('cinfo-modal').addEventListener('click', e=>{ if(e.target.id==='cinfo-modal') e.currentTarget.classList.remove('show'); });
 
 loadState();
 </script>
